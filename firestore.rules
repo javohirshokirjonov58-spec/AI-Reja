@@ -1,0 +1,193 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTask(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'deadline', 'durationMinutes', 'priority', 'status', 'category', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'title', 'description', 'deadline', 'durationMinutes', 'priority', 'status', 'category', 'completedAt', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && data.title is string
+      && data.title.size() >= 1 && data.title.size() <= 160
+      && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 600))
+      && data.deadline is string
+      && data.deadline.size() >= 10 && data.deadline.size() <= 40
+      && data.durationMinutes is int
+      && data.durationMinutes >= 5 && data.durationMinutes <= 480
+      && data.priority in ['low', 'medium', 'high', 'critical']
+      && data.status in ['pending', 'in_progress', 'completed']
+      && data.category is string
+      && data.category.size() >= 1 && data.category.size() <= 60
+      && (!data.keys().hasAny(['completedAt']) || (data.completedAt is string && data.completedAt.size() <= 40))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBusySlot(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'date', 'startTime', 'endTime', 'recurringDaily', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'title', 'date', 'startTime', 'endTime', 'recurringDaily', 'createdAt'
+      ])
+      && data.ownerId is string
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && data.title is string
+      && data.title.size() >= 1 && data.title.size() <= 120
+      && data.date is string
+      && data.date.size() == 10
+      && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+      && data.startTime is string
+      && data.startTime.size() == 5
+      && data.startTime.matches('^\\d{2}:\\d{2}$')
+      && data.endTime is string
+      && data.endTime.size() == 5
+      && data.endTime.matches('^\\d{2}:\\d{2}$')
+      && data.recurringDaily is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'workStart', 'workEnd', 'breakMinutes', 'updatedAt'])
+      && data.keys().hasOnly(['ownerId', 'workStart', 'workEnd', 'breakMinutes', 'updatedAt'])
+      && data.ownerId is string
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && data.workStart is string
+      && data.workStart.size() == 5
+      && data.workStart.matches('^\\d{2}:\\d{2}$')
+      && data.workEnd is string
+      && data.workEnd.size() == 5
+      && data.workEnd.matches('^\\d{2}:\\d{2}$')
+      && data.breakMinutes is int
+      && data.breakMinutes >= 0 && data.breakMinutes <= 60
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'email', 'updatedAt'])
+      && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'updatedAt'])
+      && data.ownerId is string
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && data.displayName is string
+      && data.displayName.size() <= 100
+      && data.email is string
+      && data.email.size() <= 160
+      && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/tasks/{taskId} {
+      allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && isValidId(taskId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidTask(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidId(taskId)
+        && isVerified()
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'completed'
+        && isValidTask(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deadline', 'durationMinutes', 'priority', 'category', 'updatedAt']))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isValidId(taskId) && isVerified() && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/busySlots/{slotId} {
+      allow get: if isValidId(userId) && isValidId(slotId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && isValidId(slotId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidBusySlot(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isValidId(slotId) && isVerified() && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isValidId(userId) && settingId == 'preferences' && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && settingId == 'preferences'
+        && isVerified()
+        && isOwner(userId)
+        && isValidPreferences(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && settingId == 'preferences'
+        && isVerified()
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidPreferences(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['workStart', 'workEnd', 'breakMinutes', 'updatedAt']);
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && docId == 'info' && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && docId == 'info'
+        && isVerified()
+        && isOwner(userId)
+        && isValidPrivateInfo(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && docId == 'info'
+        && isVerified()
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidPrivateInfo(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+    }
+  }
+}

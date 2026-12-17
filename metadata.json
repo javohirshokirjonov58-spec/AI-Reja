@@ -1,0 +1,6 @@
+{
+  "name": "VaqtReja — AI Kunlik Reja va Vazifalar Boshqaruvi",
+  "description": "Vazifalar, muddatlar, band vaqtlar va ustuvorliklardan kelib chiqib avtomatik kunlik reja tuzuvchi hamda kechikish xavfini ko'rsatuvchi AI rejalashtirish tizimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
